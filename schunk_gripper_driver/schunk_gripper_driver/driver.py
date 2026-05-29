@@ -68,6 +68,7 @@ from pathlib import Path
 import tempfile
 import json
 from collections import OrderedDict
+from .service_mapping import get_service_types
 import time
 from typing import Any
 import re
@@ -488,81 +489,42 @@ class Driver(Node):
                         ]
                     )
 
-            if gripper["driver"].gpe_available():
-                service_types = [MoveToAbsolutePositionGPE, MoveToRelativePositionGPE]
-            else:
-                service_types = [MoveToAbsolutePosition, MoveToRelativePosition]
-            service_names = ["move_to_absolute_position", "move_to_relative_position"]
-            is_absolute_flags = [True, False]
-            for srv_name, srv_type, is_absolute in zip(
-                service_names, service_types, is_absolute_flags
-            ):
-                self.gripper_services.append(
-                    self.create_service(
-                        srv_type,
-                        f"~/{gripper_id}/{srv_name}",
-                        partial(
-                            self._move_to_position_cb,
-                            gripper=gripper,
-                            is_absolute=is_absolute,
-                        ),
-                        callback_group=self.gripper_services_cb_group,
-                    )
-                )
-            service_type_map = {
-                "EGK": {
-                    False: {
-                        "grip": GripWithVelocity,
-                        "grip_at_position": GripAtPositionWithVelocity,
-                    },
-                    True: {
-                        "grip": GripWithVelocityAndGPE,
-                        "grip_at_position": GripAtPositionWithVelocityAndGPE,
-                    },
-                },
-                "EGU": {
-                    False: {
-                        "grip": Grip,
-                        "grip_at_position": GripAtPosition,
-                    },
-                    True: {
-                        "grip": GripWithGPE,
-                        "grip_at_position": GripAtPositionWithGPE,
-                    },
-                },
-                "EZU": {
-                    False: {
-                        "grip": Grip,
-                        "grip_at_position": GripAtPosition,
-                    },
-                    True: {
-                        "grip": GripWithGPE,
-                        "grip_at_position": GripAtPositionWithGPE,
-                    },
-                },
-            }
             variant = gripper["driver"].get_variant()
             use_gpe = gripper["driver"].gpe_available()
-            service_map = service_type_map.get(variant, {}).get(use_gpe, {})
+            service_map = get_service_types(variant, use_gpe)
+
             for srv_name, srv_type in service_map.items():
-                self.gripper_services.append(
-                    self.create_service(
-                        srv_type,
-                        f"~/{gripper_id}/{srv_name}",
-                        partial(self._grip_cb, gripper=gripper),
-                        callback_group=self.gripper_services_cb_group,
+                if srv_name in ["move_to_absolute_position", "move_to_relative_position"]:
+                    self.gripper_services.append(
+                        self.create_service(
+                            srv_type,
+                            f"~/{gripper_id}/{srv_name}",
+                            partial(
+                                self._move_to_position_cb,
+                                gripper=gripper,
+                                is_absolute=(srv_name == "move_to_absolute_position"),
+                            ),
+                            callback_group=self.gripper_services_cb_group,
+                        )
                     )
-                )
-            self.gripper_services.append(
-                self.create_service(
-                    srv_type=(
-                        ReleaseWithGPE if gripper["driver"].gpe_available() else Release
-                    ),
-                    srv_name=f"~/{gripper_id}/release",
-                    callback=partial(self._release_cb, gripper=gripper),
-                    callback_group=self.gripper_services_cb_group,
-                )
-            )
+                elif srv_name in ["grip", "grip_at_position"]:
+                    self.gripper_services.append(
+                        self.create_service(
+                            srv_type,
+                            f"~/{gripper_id}/{srv_name}",
+                            partial(self._grip_cb, gripper=gripper),
+                            callback_group=self.gripper_services_cb_group,
+                        )
+                    )
+                elif srv_name == "release":
+                    self.gripper_services.append(
+                        self.create_service(
+                            srv_type,
+                            f"~/{gripper_id}/{srv_name}",
+                            callback=partial(self._release_cb, gripper=gripper),
+                            callback_group=self.gripper_services_cb_group,
+                        )
+                    )
             self.gripper_services.append(
                 self.create_service(
                     srv_type=Trigger,
